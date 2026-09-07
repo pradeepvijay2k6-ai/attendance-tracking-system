@@ -69,6 +69,9 @@ export async function getUserProfile(userId) {
   if (!userId) return null;
 
   try {
+    const { data: { user } } = await supabase.auth.getUser();
+    const userEmail = (user?.email || '').toLowerCase().trim();
+
     const allowedAdmins = (import.meta.env.VITE_ALLOWED_ADMIN_EMAILS || 'pradeepvijay2k6@gmail.com,clutchforever999@gmail.com')
       .split(',')
       .map((e) => e.trim().toLowerCase());
