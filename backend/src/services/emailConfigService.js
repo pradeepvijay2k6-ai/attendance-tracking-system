@@ -161,6 +161,44 @@ async function updateEmailSettings({ sender_name, reply_to_email, weekly_enabled
   return data;
 }
 
+async function updateWeeklyScheduleEnabled({ weekly_enabled, updated_by }) {
+  if (typeof weekly_enabled !== 'boolean') {
+    throw new Error('weekly_enabled must be a boolean.');
+  }
+
+  const existing = await getStoredEmailSettings();
+  if (existing) {
+    const { data, error } = await supabase
+      .from('email_settings')
+      .update({
+        weekly_enabled,
+        updated_by: updated_by || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', 'default')
+      .select()
+      .single();
+
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  const { data, error } = await supabase
+    .from('email_settings')
+    .insert([{
+      id: 'default',
+      sender_name: 'College Attendance System',
+      weekly_enabled,
+      updated_by: updated_by || null,
+      updated_at: new Date().toISOString(),
+    }])
+    .select()
+    .single();
+
+  if (error) throw new Error(error.message);
+  return data;
+}
+
 function createSmtpTransporter(cfg) {
   if (!nodemailer) {
     throw new Error('Email dependency "nodemailer" is not installed in backend. Run: cd backend && npm install');
@@ -411,6 +449,7 @@ module.exports = {
   getEffectiveEmailConfig,
   getSafeEmailStatus,
   updateEmailSettings,
+  updateWeeklyScheduleEnabled,
   verifyEmailConnection,
   createMailDispatcher,
 };

@@ -6,6 +6,7 @@ const {
   normalizeEmail,
   getSafeEmailStatus,
   updateEmailSettings,
+  updateWeeklyScheduleEnabled,
   verifyEmailConnection,
 } = require('../services/emailConfigService');
 const {
@@ -349,8 +350,56 @@ router.get('/logs', requireEmailAdmin, async (req, res) => {
 });
 
 // ==============================================================================
-// 3. TEACHER & ADMIN: MANUAL INSTANT BULK SEND ("Send Attendance Reports Now")
+// 3. TEACHER & ADMIN: WEEKLY SCHEDULE TOGGLE & MANUAL INSTANT SEND
 // ==============================================================================
+
+/**
+ * GET /api/email-reports/weekly-schedule
+ * Allows teachers & admins to check whether Monday 8 AM IST automation is enabled or paused.
+ */
+router.get('/weekly-schedule', requireAuth(['teacher', 'admin']), async (req, res) => {
+  try {
+    const status = await getSafeEmailStatus();
+    res.json({
+      success: true,
+      weekly_enabled: status.weekly_enabled,
+      cron_day_label: status.cron_day_label,
+      cron_timezone: status.cron_timezone,
+      sender_configured: status.is_configured,
+      settings_updated_at: status.settings_updated_at,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * PATCH /api/email-reports/weekly-schedule
+ * Allows teachers & admins to enable or pause the Monday 8 AM IST automatic schedule.
+ */
+router.patch('/weekly-schedule', requireAuth(['teacher', 'admin']), async (req, res) => {
+  try {
+    const { weekly_enabled } = req.body || {};
+    if (typeof weekly_enabled !== 'boolean') {
+      return res.status(400).json({ success: false, message: 'weekly_enabled (true/false) is required.' });
+    }
+    await updateWeeklyScheduleEnabled({
+      weekly_enabled,
+      updated_by: req.user?.id || null,
+    });
+    const status = await getSafeEmailStatus();
+    res.json({
+      success: true,
+      weekly_enabled: status.weekly_enabled,
+      cron_day_label: status.cron_day_label,
+      message: status.weekly_enabled
+        ? 'Automated Monday 08:00 AM IST email reports are now ENABLED.'
+        : 'Automated Monday 08:00 AM IST email reports are now PAUSED.',
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
 
 /**
  * GET /api/email-reports/preview-summary

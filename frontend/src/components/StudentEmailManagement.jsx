@@ -5,7 +5,8 @@ import {
   getEmailSettingsApi,
   updateEmailSettingsApi,
   testEmailConnectionApi,
-  getEmailDeliveryLogsApi
+  getEmailDeliveryLogsApi,
+  toggleWeeklyEmailScheduleApi
 } from '../services/api';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -41,6 +42,7 @@ export default function StudentEmailManagement({ classesList = [], sectionsList 
     cron_day_label: 'Monday 08:00 AM IST'
   });
   const [settingsSaving, setSettingsSaving] = useState(false);
+  const [togglingSchedule, setTogglingSchedule] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
   const [connResult, setConnResult] = useState(null);
 
@@ -253,11 +255,31 @@ export default function StudentEmailManagement({ classesList = [], sectionsList 
     setConnResult(null);
     try {
       const res = await testEmailConnectionApi();
-      setConnResult({ ok: true, message: res.message || 'SMTP connection verified successfully.' });
+      setConnResult({ ok: true, message: res.message || 'Sender connection verified successfully.' });
     } catch (err) {
       setConnResult({ ok: false, message: err.message });
     } finally {
       setTestingConn(false);
+    }
+  };
+
+  const handleToggleMondaySchedule = async () => {
+    const nextEnabled = !settings.weekly_enabled;
+    if (
+      nextEnabled &&
+      !window.confirm('Enable automated Monday 08:00 AM IST weekly attendance emails for all configured students?')
+    ) {
+      return;
+    }
+    try {
+      setTogglingSchedule(true);
+      const res = await toggleWeeklyEmailScheduleApi(nextEnabled);
+      setSettings((prev) => ({ ...prev, weekly_enabled: Boolean(res.weekly_enabled) }));
+      onFeedback?.({ type: 'success', message: res.message });
+    } catch (err) {
+      onFeedback?.({ type: 'error', message: err.message || 'Failed to update Monday schedule.' });
+    } finally {
+      setTogglingSchedule(false);
     }
   };
 
@@ -316,11 +338,35 @@ export default function StudentEmailManagement({ classesList = [], sectionsList 
           </div>
           <div className="stat-lbl">Missing / Invalid Emails</div>
         </div>
-        <div className="stat-card" style={{ padding: '14px 18px' }}>
-          <div className="stat-val" style={{ fontSize: '1.05rem', color: settings.is_configured ? '#15803d' : '#b45309' }}>
-            {settings.is_configured ? 'SMTP Ready' : 'Env Setup Needed'}
+        <div className="stat-card" style={{ padding: '14px 18px', borderColor: settings.weekly_enabled ? '#bbf7d0' : '#fde68a' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <div>
+              <div className="stat-val" style={{ fontSize: '1.05rem', color: settings.is_configured ? '#15803d' : '#b45309' }}>
+                {settings.is_configured ? 'Email Ready' : 'Env Setup Needed'}
+              </div>
+              <div className="stat-lbl">
+                Monday 8 AM IST: <strong>{settings.weekly_enabled ? 'Active' : 'Paused'}</strong>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={togglingSchedule}
+              onClick={handleToggleMondaySchedule}
+              style={{
+                padding: '6px 10px',
+                borderRadius: '6px',
+                border: 'none',
+                cursor: 'pointer',
+                fontSize: '0.75rem',
+                fontWeight: '700',
+                background: settings.weekly_enabled ? '#fef3c7' : '#dcfce7',
+                color: settings.weekly_enabled ? '#92400e' : '#166534',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              {togglingSchedule ? 'Updating...' : settings.weekly_enabled ? 'Pause Mon' : 'Enable Mon'}
+            </button>
           </div>
-          <div className="stat-lbl">Weekly Schedule: {settings.weekly_enabled ? 'Active (Mon IST)' : 'Paused'}</div>
         </div>
       </div>
 

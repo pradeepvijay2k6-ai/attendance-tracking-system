@@ -1,10 +1,10 @@
 name: Weekly Attendance Email Reports (Monday 08:00 IST)
 
 on:
-  # Temporarily disabled — uncomment schedule below when ready to re-enable Monday 08:00 AM IST emails
-  # schedule:
-  #   # 02:30 UTC every Monday == 08:00 AM IST (UTC+5:30)
-  #   - cron: '30 2 * * 1'
+  schedule:
+    # 02:30 UTC every Monday == 08:00 AM IST (UTC+5:30)
+    # Note: Execution is controlled by public.email_settings.weekly_enabled (toggled in Teacher/Admin UI).
+    - cron: '30 2 * * 1'
   workflow_dispatch:
 
 jobs:

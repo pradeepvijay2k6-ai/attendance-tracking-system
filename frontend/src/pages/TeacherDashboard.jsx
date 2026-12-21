@@ -16,7 +16,9 @@ import {
   getAdminClassesApi,
   getAdminSectionsApi,
   getAdminSubjectsApi,
-  getAdminTimetablesApi
+  getAdminTimetablesApi,
+  getWeeklyEmailScheduleApi,
+  toggleWeeklyEmailScheduleApi
 } from '../services/api';
 
 export default function TeacherDashboard() {
@@ -24,6 +26,8 @@ export default function TeacherDashboard() {
   const { user, profile, logout } = useAuth();
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [showSendReportsModal, setShowSendReportsModal] = useState(false);
+  const [weeklyScheduleEnabled, setWeeklyScheduleEnabled] = useState(false);
+  const [scheduleLoading, setScheduleLoading] = useState(false);
   const [isInstalled, setIsInstalled] = useState(false);
 
   const [todayClasses, setTodayClasses] = useState([]);
@@ -70,7 +74,7 @@ export default function TeacherDashboard() {
       if (!user) return;
       try {
         setLoading(true);
-        const [clsData, ttData, swapsData, extraData, profData, cData, sData, subData] = await Promise.all([
+        const [clsData, ttData, swapsData, extraData, profData, cData, sData, subData, schedData] = await Promise.all([
           getTodayTeacherClasses().catch(() => ({ classes: [] })),
           getAdminTimetablesApi().catch(() => ({ timetables: [] })),
           getMySwapsApi().catch(() => ({ swaps: [] })),
@@ -78,7 +82,8 @@ export default function TeacherDashboard() {
           getAdminTeachersApi().catch(() => ({ teachers: [] })),
           getAdminClassesApi().catch(() => ({ classes: [] })),
           getAdminSectionsApi().catch(() => ({ sections: [] })),
-          getAdminSubjectsApi().catch(() => ({ subjects: [] }))
+          getAdminSubjectsApi().catch(() => ({ subjects: [] })),
+          getWeeklyEmailScheduleApi().catch(() => ({ weekly_enabled: false }))
         ]);
 
         const mySlots = (ttData.timetables || []).filter(t => t.teacher_id === user?.id || t.teacher_id === profile?.id);
@@ -92,6 +97,7 @@ export default function TeacherDashboard() {
         setClassesList(cData.classes || []);
         setSectionsList(sData.sections || []);
         setSubjectsList(subData.subjects || []);
+        setWeeklyScheduleEnabled(Boolean(schedData?.weekly_enabled));
       } catch (err) {
         console.warn('Dashboard data fetch error:', err);
       } finally {
@@ -147,6 +153,24 @@ export default function TeacherDashboard() {
       setExtraClassesList(res.extra_classes || []);
     } catch (err) {
       alert(err.response?.data?.message || err.message);
+    }
+  };
+
+  const handleToggleMondaySchedule = async () => {
+    const nextEnabled = !weeklyScheduleEnabled;
+    const msg = nextEnabled
+      ? 'Enable automated Monday 08:00 AM IST weekly attendance emails for all configured students?'
+      : 'Pause automated Monday 08:00 AM IST weekly attendance emails?';
+    if (!window.confirm(msg)) return;
+
+    try {
+      setScheduleLoading(true);
+      const res = await toggleWeeklyEmailScheduleApi(nextEnabled);
+      setWeeklyScheduleEnabled(Boolean(res.weekly_enabled));
+    } catch (err) {
+      alert(err.message || 'Could not update Monday schedule setting.');
+    } finally {
+      setScheduleLoading(false);
     }
   };
 
@@ -325,18 +349,42 @@ export default function TeacherDashboard() {
           </div>
 
           <div className="feature-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
               <h4 style={{ margin: 0 }}>Weekly Email Reports</h4>
-              <span className="badge role-admin" style={{ fontSize: '0.68rem' }}>Manual Test</span>
+              <span
+                className="badge"
+                style={{
+                  fontSize: '0.68rem',
+                  background: weeklyScheduleEnabled ? '#dcfce7' : '#fef3c7',
+                  color: weeklyScheduleEnabled ? '#166534' : '#92400e',
+                  fontWeight: '700'
+                }}
+              >
+                Monday 8 AM IST: {weeklyScheduleEnabled ? 'Active' : 'Paused'}
+              </span>
             </div>
-            <p>Immediately generate and email individual attendance reports to registered students for testing and verification without altering the Monday schedule.</p>
-            <button
-              type="button"
-              className="primary-action-btn"
-              onClick={() => setShowSendReportsModal(true)}
-            >
-              Send Attendance Reports Now
-            </button>
+            <p>Immediately email attendance reports to selected or all students for testing, or enable/pause the automated Monday 8:00 AM IST schedule.</p>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="primary-action-btn"
+                onClick={() => setShowSendReportsModal(true)}
+              >
+                Send Attendance Reports Now
+              </button>
+              <button
+                type="button"
+                className="secondary-action-btn"
+                disabled={scheduleLoading}
+                onClick={handleToggleMondaySchedule}
+              >
+                {scheduleLoading
+                  ? 'Updating...'
+                  : weeklyScheduleEnabled
+                  ? 'Pause Monday Schedule'
+                  : 'Enable Monday Schedule'}
+              </button>
+            </div>
           </div>
         </div>
 

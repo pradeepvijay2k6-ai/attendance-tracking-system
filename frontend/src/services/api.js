@@ -1651,3 +1651,60 @@ export async function getEmailBatchStatusApi(batchId) {
   const response = await apiClient.get(`/email-reports/batch/${batchId}`, { timeout: 15000 });
   return response.data;
 }
+
+export async function getWeeklyEmailScheduleApi() {
+  try {
+    const response = await apiClient.get('/email-reports/weekly-schedule', { timeout: 15000 });
+    if (response.data?.success) return response.data;
+  } catch {
+    // Fallback to Supabase read so status badge is always visible
+  }
+
+  const { data } = await supabase
+    .from('email_settings')
+    .select('weekly_enabled, cron_day_label, updated_at')
+    .eq('id', 'default')
+    .maybeSingle();
+
+  return {
+    success: true,
+    weekly_enabled: data?.weekly_enabled ?? false,
+    cron_day_label: data?.cron_day_label || 'Monday 08:00 AM IST',
+    settings_updated_at: data?.updated_at || null
+  };
+}
+
+export async function toggleWeeklyEmailScheduleApi(weeklyEnabled) {
+  try {
+    const response = await apiClient.patch(
+      '/email-reports/weekly-schedule',
+      { weekly_enabled: Boolean(weeklyEnabled) },
+      { timeout: 15000 }
+    );
+    if (response.data?.success) return response.data;
+  } catch (err) {
+    if (err.response?.data?.message) {
+      throw new Error(err.response.data.message, { cause: err });
+    }
+  }
+
+  const { data, error } = await supabase
+    .from('email_settings')
+    .update({
+      weekly_enabled: Boolean(weeklyEnabled),
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', 'default')
+    .select()
+    .single();
+
+  if (error) throw error;
+  return {
+    success: true,
+    weekly_enabled: Boolean(data.weekly_enabled),
+    cron_day_label: data.cron_day_label || 'Monday 08:00 AM IST',
+    message: data.weekly_enabled
+      ? 'Automated Monday 08:00 AM IST email reports are now ENABLED.'
+      : 'Automated Monday 08:00 AM IST email reports are now PAUSED.'
+  };
+}
