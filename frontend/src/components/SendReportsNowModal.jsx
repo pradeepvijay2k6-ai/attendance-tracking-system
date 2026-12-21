@@ -11,6 +11,7 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
   const [targetScope, setTargetScope] = useState('selected'); // 'selected' | 'all'
   const [selectedStudentIds, setSelectedStudentIds] = useState([]);
   const [studentSearch, setStudentSearch] = useState('');
+  const [sectionFilter, setSectionFilter] = useState('');
   const [overrideEmail, setOverrideEmail] = useState('');
 
   const [periodMode, setPeriodMode] = useState('previous_week');
@@ -95,17 +96,26 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
 
   const studentOptions = useMemo(() => preview?.students || [], [preview]);
 
+  const availableSections = useMemo(() => {
+    const set = new Set();
+    studentOptions.forEach((s) => {
+      if (s.section_name) set.add(s.section_name);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [studentOptions]);
+
   const filteredStudents = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
-    if (!q) return studentOptions;
-    return studentOptions.filter((s) =>
-      [s.full_name, s.roll_no, s.register_no, s.email, s.section_name]
+    return studentOptions.filter((s) => {
+      if (sectionFilter && s.section_name !== sectionFilter) return false;
+      if (!q) return true;
+      return [s.full_name, s.roll_no, s.register_no, s.email, s.section_name]
         .filter(Boolean)
         .join(' ')
         .toLowerCase()
-        .includes(q)
-    );
-  }, [studentOptions, studentSearch]);
+        .includes(q);
+    });
+  }, [studentOptions, studentSearch, sectionFilter]);
 
   const selectedSet = useMemo(() => new Set(selectedStudentIds), [selectedStudentIds]);
 
@@ -294,13 +304,24 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
                   </div>
                 </div>
 
-                <div className="form-group" style={{ marginBottom: '8px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '8px', marginBottom: '8px' }}>
                   <input
                     type="text"
                     value={studentSearch}
                     onChange={(e) => setStudentSearch(e.target.value)}
-                    placeholder="Search by student name, roll no, register no, or section..."
+                    placeholder="Search by name, roll no, or register no..."
+                    style={{ padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.85rem' }}
                   />
+                  <select
+                    value={sectionFilter}
+                    onChange={(e) => setSectionFilter(e.target.value)}
+                    style={{ padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.85rem', background: '#ffffff' }}
+                  >
+                    <option value="">All Sections</option>
+                    {availableSections.map((sec) => (
+                      <option key={sec} value={sec}>{sec}</option>
+                    ))}
+                  </select>
                 </div>
 
                 <div style={{ maxHeight: '165px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '6px', background: '#ffffff', marginBottom: '10px' }}>
@@ -398,11 +419,15 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
                   </div>
                 </div>
 
-                {!preview.sender_configured && (
+                {preview.backend_unreachable ? (
+                  <div style={{ marginTop: '10px', fontSize: '0.8rem', color: '#b91c1c', fontWeight: '600', lineHeight: 1.4 }}>
+                    Backend email server is not connected yet. Set <code>VITE_BACKEND_URL</code> in Vercel to your Render backend URL and add your SMTP keys in Render Environment Variables to send emails.
+                  </div>
+                ) : !preview.sender_configured ? (
                   <div style={{ marginTop: '10px', fontSize: '0.8rem', color: '#b91c1c', fontWeight: '600' }}>
                     Warning: Backend SMTP credentials are not configured yet on the deployed backend server.
                   </div>
-                )}
+                ) : null}
               </div>
             ) : null}
 

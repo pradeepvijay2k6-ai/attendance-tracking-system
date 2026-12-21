@@ -1544,14 +1544,64 @@ export async function getEmailReportPreviewApi(periodMode = 'previous_week', stu
       params,
       timeout: 25000
     });
-    return response.data;
+    if (response.data?.success) return response.data;
   } catch (err) {
+    console.warn('Backend preview-summary unreachable, loading student roster from Supabase:', err.message);
+  }
+
+  // Fallback: always load student roster directly from Supabase in attendance order so the list is visible
+  const { data: students, error: stErr } = await supabase
+    .from('students')
+    .select('id, full_name, roll_no, register_no, email, is_active, sections(name)')
+    .eq('is_active', true)
+    .order('roll_no', { ascending: true });
+
+  if (stErr) {
     throw new Error(
-      err.response?.data?.message ||
-      'Unable to reach backend email service. Ensure backend server is running and configured.',
-      { cause: err }
+      'Unable to load students or reach backend email service. Ensure Supabase and backend server are configured.',
+      { cause: stErr }
     );
   }
+
+  const sortedStudents = [...(students || [])].sort((a, b) => {
+    const secCmp = (a.sections?.name || '').localeCompare(b.sections?.name || '', undefined, { numeric: true });
+    if (secCmp !== 0) return secCmp;
+    const rollCmp = String(a.roll_no || '').localeCompare(String(b.roll_no || ''), undefined, { numeric: true });
+    if (rollCmp !== 0) return rollCmp;
+    return String(a.register_no || '').localeCompare(String(b.register_no || ''), undefined, { numeric: true });
+  });
+
+  const mappedOptions = sortedStudents.map((s) => {
+    const cleanEmail = s.email ? s.email.trim() : '';
+    return {
+      id: s.id,
+      full_name: s.full_name,
+      roll_no: s.roll_no,
+      register_no: s.register_no,
+      email: cleanEmail,
+      section_name: s.sections?.name || '',
+      has_valid_email: EMAIL_PATTERN.test(cleanEmail)
+    };
+  });
+
+  const configuredCount = mappedOptions.filter((s) => s.has_valid_email).length;
+
+  return {
+    success: true,
+    backend_unreachable: true,
+    period: {
+      mode: periodMode === 'current_week' ? 'current_week' : 'previous_week',
+      label: periodMode === 'current_week' ? 'Current Week to Date' : 'Previous Week (Mon – Sun)',
+      timezone: 'Asia/Kolkata'
+    },
+    total_students: mappedOptions.length,
+    configured_emails: configuredCount,
+    missing_emails: mappedOptions.length - configuredCount,
+    sender_configured: false,
+    sender_name: 'College Attendance System',
+    students: mappedOptions,
+    active_batch: null
+  };
 }
 
 export async function sendAttendanceReportsNowApi(options = 'previous_week') {

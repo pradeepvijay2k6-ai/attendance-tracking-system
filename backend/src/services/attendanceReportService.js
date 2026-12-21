@@ -134,6 +134,17 @@ async function generateWeeklyAttendanceReports({ startDate, endDate }) {
       .order('roll_no', { ascending: true })
   );
 
+  // Sort in exact institutional attendance register order: Section (IT A, IT B) -> numeric Roll No -> Register No
+  students.sort((a, b) => {
+    const secA = a.sections?.name || '';
+    const secB = b.sections?.name || '';
+    const secCmp = secA.localeCompare(secB, undefined, { numeric: true });
+    if (secCmp !== 0) return secCmp;
+    const rollCmp = String(a.roll_no || '').localeCompare(String(b.roll_no || ''), undefined, { numeric: true });
+    if (rollCmp !== 0) return rollCmp;
+    return String(a.register_no || '').localeCompare(String(b.register_no || ''), undefined, { numeric: true });
+  });
+
   // 2. Fetch non-cancelled attendance sessions inside the reporting period
   const sessions = await fetchAllPaginated(() =>
     supabase
