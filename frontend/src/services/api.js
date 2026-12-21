@@ -1537,16 +1537,26 @@ export async function getEmailDeliveryLogsApi(params = {}) {
 }
 
 export async function getEmailReportPreviewApi(periodMode = 'previous_week', studentId = '') {
+  let backendDiagnostic = '';
   try {
     const params = { period_mode: periodMode };
     if (studentId) params.student_id = studentId;
     const response = await apiClient.get('/email-reports/preview-summary', {
       params,
-      timeout: 25000
+      timeout: 45000
     });
     if (response.data?.success) return response.data;
+    backendDiagnostic =
+      API_BASE_URL === '/api'
+        ? 'VITE_BACKEND_URL is not set in Vercel Environment Variables (build is calling /api instead of Render).'
+        : `Backend at ${API_BASE_URL} returned an unexpected non-JSON response.`;
   } catch (err) {
-    console.warn('Backend preview-summary unreachable, loading student roster from Supabase:', err.message);
+    const status = err.response?.status;
+    const serverMsg = err.response?.data?.message;
+    backendDiagnostic = serverMsg
+      ? `Backend (${API_BASE_URL}) returned ${status}: ${serverMsg}`
+      : `Could not connect to backend (${API_BASE_URL}): ${err.message}`;
+    console.warn('Backend preview-summary unreachable:', backendDiagnostic);
   }
 
   // Fallback: always load student roster directly from Supabase in attendance order so the list is visible
@@ -1589,6 +1599,8 @@ export async function getEmailReportPreviewApi(periodMode = 'previous_week', stu
   return {
     success: true,
     backend_unreachable: true,
+    backend_diagnostic: backendDiagnostic,
+    api_base_url: API_BASE_URL,
     period: {
       mode: periodMode === 'current_week' ? 'current_week' : 'previous_week',
       label: periodMode === 'current_week' ? 'Current Week to Date' : 'Previous Week (Mon – Sun)',

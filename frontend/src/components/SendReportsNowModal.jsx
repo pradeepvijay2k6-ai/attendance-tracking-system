@@ -421,7 +421,10 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
 
                 {preview.backend_unreachable ? (
                   <div style={{ marginTop: '10px', fontSize: '0.8rem', color: '#b91c1c', fontWeight: '600', lineHeight: 1.4 }}>
-                    Backend email server is not connected yet. Set <code>VITE_BACKEND_URL</code> in Vercel to your Render backend URL and add your SMTP keys in Render Environment Variables to send emails.
+                    <div>
+                      {preview.backend_diagnostic ||
+                        'Backend email server is not connected yet. Set VITE_BACKEND_URL in Vercel to your Render backend URL.'}
+                    </div>
                   </div>
                 ) : !preview.sender_configured ? (
                   <div style={{ marginTop: '10px', fontSize: '0.8rem', color: '#b91c1c', fontWeight: '600' }}>
