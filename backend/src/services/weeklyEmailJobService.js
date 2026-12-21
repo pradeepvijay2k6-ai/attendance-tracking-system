@@ -46,8 +46,10 @@ async function sendWithRetry(dispatcher, mailOptions) {
       return { success: true, attemptCount: attempt, failureReason: null };
     } catch (err) {
       lastError = err;
-      if (attempt < MAX_SEND_ATTEMPTS && isTransientEmailError(err)) {
-        await sleep(RETRY_DELAYS_MS[attempt - 1] || 2000);
+      const isTimeout = String(err?.code || '').toUpperCase() === 'ETIMEDOUT';
+      const maxForError = isTimeout ? 2 : MAX_SEND_ATTEMPTS;
+      if (attempt < maxForError && isTransientEmailError(err)) {
+        await sleep(RETRY_DELAYS_MS[attempt - 1] || 1500);
         continue;
       }
       return {

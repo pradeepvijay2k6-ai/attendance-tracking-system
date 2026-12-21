@@ -44,6 +44,9 @@ function getEnvEmailConfig() {
     smtpUser: (process.env.SMTP_USER || '').trim(),
     smtpPass: process.env.SMTP_PASS || '',
     resendApiKey: (process.env.RESEND_API_KEY || '').trim(),
+    brevoApiKey: (process.env.BREVO_API_KEY || '').trim(),
+    appsScriptUrl: (process.env.EMAIL_APPS_SCRIPT_URL || '').trim(),
+    appsScriptSecret: (process.env.EMAIL_APPS_SCRIPT_SECRET || process.env.CRON_SECRET || '').trim(),
     fromName: (process.env.EMAIL_FROM_NAME || 'College Attendance System').trim(),
     fromAddress: (process.env.EMAIL_FROM_ADDRESS || process.env.SMTP_USER || '').trim(),
     replyTo: (process.env.EMAIL_REPLY_TO || '').trim(),
@@ -56,6 +59,12 @@ function getEnvEmailConfig() {
 function isProviderConfigured(envCfg) {
   if (envCfg.provider === 'resend') {
     return Boolean(envCfg.resendApiKey && envCfg.fromAddress);
+  }
+  if (envCfg.provider === 'brevo') {
+    return Boolean(envCfg.brevoApiKey && envCfg.fromAddress);
+  }
+  if (envCfg.provider === 'apps_script') {
+    return Boolean(envCfg.appsScriptUrl);
   }
   return Boolean(
     nodemailer &&
@@ -164,12 +173,10 @@ function createSmtpTransporter(cfg) {
     host: cfg.smtpHost,
     port: cfg.smtpPort,
     secure: cfg.smtpSecure,
-    pool: true,
-    maxConnections: 3,
-    maxMessages: 100,
-    connectionTimeout: 15000,
-    greetingTimeout: 15000,
-    socketTimeout: 20000,
+    pool: false,
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 10000,
     auth: {
       user: cfg.smtpUser,
       pass: cfg.smtpPass,
@@ -183,13 +190,40 @@ async function verifyEmailConnection() {
     if (!cfg.resendApiKey || !cfg.fromAddress) {
       throw new Error('Resend provider requires RESEND_API_KEY and EMAIL_FROM_ADDRESS environment variables.');
     }
-    return { ok: true, provider: 'resend', message: 'Resend API configuration present.' };
+    return { ok: true, provider: 'resend', message: 'Resend API configuration present (HTTPS).' };
+  }
+  if (cfg.provider === 'brevo') {
+    if (!cfg.brevoApiKey || !cfg.fromAddress) {
+      throw new Error('Brevo provider requires BREVO_API_KEY and EMAIL_FROM_ADDRESS environment variables.');
+    }
+    const resp = await fetch('https://api.brevo.com/v3/account', {
+      headers: { 'api-key': cfg.brevoApiKey },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!resp.ok) {
+      throw new Error(`Brevo API verification failed (${resp.status}). Check BREVO_API_KEY.`);
+    }
+    return { ok: true, provider: 'brevo', message: 'Brevo HTTPS Email API verified.' };
+  }
+  if (cfg.provider === 'apps_script') {
+    if (!cfg.appsScriptUrl) {
+      throw new Error('Apps Script provider requires EMAIL_APPS_SCRIPT_URL environment variable.');
+    }
+    return { ok: true, provider: 'apps_script', message: 'Google Apps Script HTTPS Email Relay configured.' };
   }
 
   const transporter = createSmtpTransporter(cfg);
   try {
     await transporter.verify();
     return { ok: true, provider: 'smtp', message: `SMTP connection verified (${cfg.smtpHost}:${cfg.smtpPort}).` };
+  } catch (err) {
+    const code = String(err?.code || '').toUpperCase();
+    if (code === 'ETIMEDOUT' || String(err?.message || '').toLowerCase().includes('timeout')) {
+      throw new Error(
+        `SMTP connection timed out (${cfg.smtpHost}:${cfg.smtpPort}). Render Free Tier blocks outbound SMTP ports 465/587 — set EMAIL_PROVIDER=brevo or EMAIL_PROVIDER=apps_script (HTTPS) in Render.`
+      );
+    }
+    throw err;
   } finally {
     if (typeof transporter.close === 'function') transporter.close();
   }
@@ -213,6 +247,7 @@ async function sendViaResend(cfg, { to, subject, html, text }) {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15000),
   });
 
   if (!response.ok) {
@@ -225,12 +260,85 @@ async function sendViaResend(cfg, { to, subject, html, text }) {
   return response.json();
 }
 
+async function sendViaBrevo(cfg, { to, subject, html, text }) {
+  const body = {
+    sender: {
+      name: cfg.fromName || 'College Attendance System',
+      email: cfg.fromAddress,
+    },
+    to: [{ email: to }],
+    subject,
+    htmlContent: html,
+    textContent: text,
+    ...(cfg.replyTo ? { replyTo: { email: cfg.replyTo } } : {}),
+  };
+
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key': cfg.brevoApiKey,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    const err = new Error(`Brevo API error (${response.status}): ${errText || response.statusText}`);
+    err.statusCode = response.status;
+    throw err;
+  }
+
+  return response.json();
+}
+
+async function sendViaAppsScript(cfg, { to, subject, html, text }) {
+  const response = await fetch(cfg.appsScriptUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'SEND_ATTENDANCE_EMAIL',
+      secret: cfg.appsScriptSecret || undefined,
+      to,
+      subject,
+      html,
+      text,
+      sender_name: cfg.fromName || 'College Attendance System',
+      reply_to: cfg.replyTo || undefined,
+    }),
+    signal: AbortSignal.timeout(20000),
+  });
+
+  const rawText = await response.text().catch(() => '');
+  let parsed = null;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    parsed = null;
+  }
+
+  if (!response.ok || (parsed && parsed.success === false)) {
+    const msg = parsed?.message || parsed?.error || rawText || response.statusText;
+    const err = new Error(`Apps Script email relay error (${response.status}): ${String(msg).slice(0, 220)}`);
+    err.statusCode = response.status >= 400 ? response.status : 502;
+    throw err;
+  }
+
+  return parsed || { ok: true };
+}
+
 async function createMailDispatcher() {
   const cfg = await getEffectiveEmailConfig();
   if (!cfg.isConfigured) {
     throw new Error(
       cfg.provider === 'resend'
         ? 'Email sender is not configured. Set RESEND_API_KEY and EMAIL_FROM_ADDRESS in backend environment variables.'
+        : cfg.provider === 'brevo'
+        ? 'Email sender is not configured. Set BREVO_API_KEY and EMAIL_FROM_ADDRESS in backend environment variables.'
+        : cfg.provider === 'apps_script'
+        ? 'Email sender is not configured. Set EMAIL_APPS_SCRIPT_URL in backend environment variables.'
         : 'Email sender is not configured. Set SMTP_HOST, SMTP_USER, SMTP_PASS, and EMAIL_FROM_ADDRESS in backend environment variables.'
     );
   }
@@ -243,20 +351,53 @@ async function createMailDispatcher() {
     };
   }
 
+  if (cfg.provider === 'brevo') {
+    return {
+      cfg,
+      sendMail: async (mailOptions) => sendViaBrevo(cfg, mailOptions),
+      close: () => {},
+    };
+  }
+
+  if (cfg.provider === 'apps_script') {
+    return {
+      cfg,
+      sendMail: async (mailOptions) => sendViaAppsScript(cfg, mailOptions),
+      close: () => {},
+    };
+  }
+
   const transporter = createSmtpTransporter(cfg);
   const fromHeader = `"${cfg.fromName.replace(/"/g, '')}" <${cfg.fromAddress}>`;
 
   return {
     cfg,
     sendMail: async ({ to, subject, html, text }) => {
-      return transporter.sendMail({
-        from: fromHeader,
-        to,
-        subject,
-        html,
-        text,
-        ...(cfg.replyTo ? { replyTo: cfg.replyTo } : {}),
-      });
+      try {
+        return await Promise.race([
+          transporter.sendMail({
+            from: fromHeader,
+            to,
+            subject,
+            html,
+            text,
+            ...(cfg.replyTo ? { replyTo: cfg.replyTo } : {}),
+          }),
+          new Promise((_, reject) =>
+            setTimeout(() => {
+              const err = new Error('SMTP connection timed out (Render Free Tier blocks ports 465/587; switch EMAIL_PROVIDER to apps_script or brevo).');
+              err.code = 'ETIMEDOUT';
+              reject(err);
+            }, 11000)
+          ),
+        ]);
+      } catch (err) {
+        const code = String(err?.code || '').toUpperCase();
+        if (code === 'ETIMEDOUT' && !String(err.message).includes('Render Free Tier')) {
+          err.message = `SMTP timeout (${cfg.smtpHost}:${cfg.smtpPort}). Render Free Tier blocks SMTP ports 465/587; use EMAIL_PROVIDER=apps_script or brevo.`;
+        }
+        throw err;
+      }
     },
     close: () => {
       if (typeof transporter.close === 'function') transporter.close();

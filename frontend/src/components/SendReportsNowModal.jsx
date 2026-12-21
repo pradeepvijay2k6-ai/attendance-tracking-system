@@ -22,6 +22,7 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
   const [isSending, setIsSending] = useState(false);
   const [batch, setBatch] = useState(null);
   const pollTimerRef = useRef(null);
+  const activeBatchRef = useRef(null);
 
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current) {
@@ -36,6 +37,7 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
       try {
         const res = await getEmailBatchStatusApi(batchId);
         if (res?.batch) {
+          activeBatchRef.current = res.batch;
           setBatch(res.batch);
           if (res.batch.status === 'completed' || res.batch.status === 'failed') {
             stopPolling();
@@ -63,6 +65,10 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
       return;
     }
 
+    if (activeBatchRef.current && activeBatchRef.current.status === 'processing') {
+      return;
+    }
+
     let cancelled = false;
     async function loadPreview() {
       setPreviewLoading(true);
@@ -72,6 +78,8 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
         if (!cancelled) {
           setPreview(res);
           if (res.active_batch && res.active_batch.status === 'processing') {
+            activeBatchRef.current = res.active_batch;
+            setBatch(res.active_batch);
             setIsSending(true);
             startPollingBatch(res.active_batch.batch_id);
           }
@@ -85,14 +93,12 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
       }
     }
 
-    if (!batch || batch.status !== 'completed') {
-      loadPreview();
-    }
+    loadPreview();
 
     return () => {
       cancelled = true;
     };
-  }, [isOpen, periodMode, batch, stopPolling, startPollingBatch]);
+  }, [isOpen, periodMode, stopPolling, startPollingBatch]);
 
   const studentOptions = useMemo(() => preview?.students || [], [preview]);
 
@@ -185,6 +191,7 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
         overrideEmail: targetScope === 'selected' ? cleanOverride : ''
       });
       if (res?.batch) {
+        activeBatchRef.current = res.batch;
         setBatch(res.batch);
         if (res.batch.status === 'processing') {
           startPollingBatch(res.batch.batch_id);
@@ -196,6 +203,7 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
       }
     } catch (err) {
       if (err.activeBatch) {
+        activeBatchRef.current = err.activeBatch;
         setBatch(err.activeBatch);
         startPollingBatch(err.activeBatch.batch_id);
       } else {
@@ -206,8 +214,9 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
   };
 
   const handleResetAndClose = () => {
-    if (isSending) return;
     stopPolling();
+    activeBatchRef.current = null;
+    setIsSending(false);
     setBatch(null);
     setError('');
     onClose();
@@ -521,15 +530,18 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
             )}
 
             <div className="modal-actions">
-              {isCompleted && (
-                <button
-                  type="button"
-                  className="btn-cancel"
-                  onClick={() => setBatch(null)}
-                >
-                  Send Another Test
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn-cancel"
+                onClick={() => {
+                  stopPolling();
+                  activeBatchRef.current = null;
+                  setIsSending(false);
+                  setBatch(null);
+                }}
+              >
+                {isCompleted ? 'Send Another Test' : 'Close / Reset View'}
+              </button>
               <button
                 type="button"
                 className="btn-confirm"
