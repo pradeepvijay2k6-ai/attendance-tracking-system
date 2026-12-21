@@ -1,0 +1,26 @@
+name: Weekly Attendance Email Reports (Monday 08:00 IST)
+
+on:
+  schedule:
+    # 02:30 UTC every Monday == 08:00 AM IST (UTC+5:30)
+    - cron: '30 2 * * 1'
+  workflow_dispatch:
+
+jobs:
+  trigger-weekly-emails:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake backend and trigger Monday attendance email job
+        run: |
+          if [ -z "${{ secrets.BACKEND_URL }}" ] || [ -z "${{ secrets.CRON_SECRET }}" ]; then
+            echo "BACKEND_URL or CRON_SECRET GitHub secret is not set; skipping remote trigger."
+            exit 0
+          fi
+
+          # Wake Render free-tier service if asleep
+          curl -sS --max-time 60 "${{ secrets.BACKEND_URL }}/api/test-db" > /dev/null || true
+
+          # Trigger idempotent Monday automatic email batch
+          curl -fsS -X POST "${{ secrets.BACKEND_URL }}/api/email-reports/cron-trigger" \
+            -H "Content-Type: application/json" \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}"

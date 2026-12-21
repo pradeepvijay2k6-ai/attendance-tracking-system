@@ -33,6 +33,9 @@ apiClient.interceptors.request.use(async (config) => {
     if (adminPasscode) {
       config.headers['x-admin-passcode'] = adminPasscode;
     }
+    if (sessionStorage.getItem('admin_authenticated') === 'true') {
+      config.headers['x-admin-authenticated'] = 'true';
+    }
   } catch (err) {
     console.error('Error attaching auth headers to request:', err);
   }
@@ -1282,4 +1285,294 @@ export async function getStudentTimetableApi() {
     console.error('Supabase student timetable fallback error:', err);
     return { success: false, student: null, timetable: [], subjects: [] };
   }
+}
+
+// ==============================================================================
+// WEEKLY ATTENDANCE EMAIL REPORTING APIS (ADMIN & TEACHER)
+// ==============================================================================
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export async function getStudentEmailsListApi(params = {}) {
+  try {
+    const response = await apiClient.get('/email-reports/students', { params, timeout: 15000 });
+    if (response.data?.success) return response.data;
+  } catch (err) {
+    console.warn('Backend /email-reports/students fallback to Supabase:', err.message);
+  }
+
+  let query = supabase
+    .from('students')
+    .select(`
+      id,
+      register_no,
+      roll_no,
+      full_name,
+      email,
+      class_id,
+      section_id,
+      is_active,
+      classes (id, name, code, departments (id, name, code)),
+      sections (id, name)
+    `)
+    .order('roll_no', { ascending: true });
+
+  if (params?.class_id) query = query.eq('class_id', params.class_id);
+  if (params?.section_id) query = query.eq('section_id', params.section_id);
+
+  const { data, error } = await query;
+  if (error) throw error;
+
+  const cleanSearch = String(params?.search || '').trim().toLowerCase();
+  const mapped = (data || [])
+    .map((s) => {
+      const emailVal = s.email ? s.email.trim() : '';
+      const hasValid = EMAIL_PATTERN.test(emailVal);
+      return {
+        ...s,
+        email: emailVal,
+        email_configured: hasValid,
+        email_status: hasValid ? 'configured' : 'missing'
+      };
+    })
+    .filter((s) => {
+      if (params?.email_status === 'configured' && !s.email_configured) return false;
+      if (params?.email_status === 'missing' && s.email_configured) return false;
+      if (cleanSearch) {
+        const hay = [
+          s.full_name,
+          s.register_no,
+          s.roll_no,
+          s.email,
+          s.classes?.name,
+          s.sections?.name,
+          s.classes?.departments?.name
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(cleanSearch);
+      }
+      return true;
+    });
+
+  const configuredCount = mapped.filter((s) => s.email_configured).length;
+  return {
+    success: true,
+    summary: {
+      total: mapped.length,
+      configured: configuredCount,
+      missing: mapped.length - configuredCount
+    },
+    students: mapped
+  };
+}
+
+export async function updateStudentEmailApi(studentId, email) {
+  const normalized = String(email || '').trim().toLowerCase();
+  if (!normalized || !EMAIL_PATTERN.test(normalized)) {
+    throw new Error('Please enter a valid email address before saving.');
+  }
+
+  try {
+    const response = await apiClient.patch(
+      `/email-reports/students/${studentId}/email`,
+      { email: normalized },
+      { timeout: 15000 }
+    );
+    if (response.data?.success) return response.data;
+  } catch (err) {
+    if (err.response?.data?.message) {
+      throw new Error(err.response.data.message, { cause: err });
+    }
+    console.warn('Backend PATCH student email fallback to Supabase:', err.message);
+  }
+
+  const { data: conflicts, error: dupErr } = await supabase
+    .from('students')
+    .select('id, full_name, register_no')
+    .ilike('email', normalized)
+    .neq('id', studentId)
+    .limit(1);
+
+  if (dupErr) throw dupErr;
+  if (conflicts && conflicts.length > 0) {
+    throw new Error(`This email is already assigned to ${conflicts[0].full_name} (${conflicts[0].register_no}).`);
+  }
+
+  const { data: updated, error } = await supabase
+    .from('students')
+    .update({ email: normalized })
+    .eq('id', studentId)
+    .select(`
+      id,
+      register_no,
+      roll_no,
+      full_name,
+      email,
+      class_id,
+      section_id,
+      is_active,
+      classes (id, name, code, departments (id, name, code)),
+      sections (id, name)
+    `)
+    .single();
+
+  if (error) throw error;
+  return {
+    success: true,
+    message: `Email saved for ${updated.full_name} (${updated.register_no}).`,
+    student: {
+      ...updated,
+      email: updated.email || '',
+      email_configured: EMAIL_PATTERN.test(updated.email || ''),
+      email_status: EMAIL_PATTERN.test(updated.email || '') ? 'configured' : 'missing'
+    }
+  };
+}
+
+export async function getEmailSettingsApi() {
+  try {
+    const response = await apiClient.get('/email-reports/settings', { timeout: 15000 });
+    return response.data;
+  } catch {
+    const { data } = await supabase
+      .from('email_settings')
+      .select('id, sender_name, reply_to_email, weekly_enabled, cron_day_label, updated_at')
+      .eq('id', 'default')
+      .maybeSingle();
+
+    return {
+      success: true,
+      backend_unreachable: true,
+      settings: {
+        provider: 'smtp',
+        is_configured: false,
+        sender_name: data?.sender_name || 'College Attendance System',
+        reply_to_email: data?.reply_to_email || '',
+        weekly_enabled: data?.weekly_enabled ?? true,
+        cron_schedule: '0 8 * * 1',
+        cron_timezone: 'Asia/Kolkata',
+        cron_day_label: data?.cron_day_label || 'Monday 08:00 AM IST'
+      }
+    };
+  }
+}
+
+export async function updateEmailSettingsApi(settingsData) {
+  try {
+    const response = await apiClient.put('/email-reports/settings', settingsData, { timeout: 15000 });
+    return response.data;
+  } catch (err) {
+    if (err.response?.data?.message) {
+      throw new Error(err.response.data.message, { cause: err });
+    }
+    const { data, error } = await supabase
+      .from('email_settings')
+      .upsert({
+        id: 'default',
+        sender_name: settingsData.sender_name?.trim() || 'College Attendance System',
+        reply_to_email: settingsData.reply_to_email?.trim() || null,
+        weekly_enabled: Boolean(settingsData.weekly_enabled),
+        updated_at: new Date().toISOString()
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+    return {
+      success: true,
+      message: 'Sender settings saved.',
+      settings: {
+        ...data,
+        is_configured: false,
+        cron_timezone: 'Asia/Kolkata'
+      }
+    };
+  }
+}
+
+export async function testEmailConnectionApi() {
+  try {
+    const response = await apiClient.post('/email-reports/test-connection', {}, { timeout: 25000 });
+    return response.data;
+  } catch (err) {
+    throw new Error(
+      err.response?.data?.message ||
+      'Unable to reach backend email server. Ensure backend server is running and VITE_BACKEND_URL is configured.',
+      { cause: err }
+    );
+  }
+}
+
+export async function getEmailDeliveryLogsApi(params = {}) {
+  try {
+    const response = await apiClient.get('/email-reports/logs', { params, timeout: 15000 });
+    return response.data;
+  } catch {
+    const { data, error } = await supabase
+      .from('email_delivery_logs')
+      .select(`
+        id,
+        batch_id,
+        student_id,
+        student_email,
+        reporting_period_start,
+        reporting_period_end,
+        reporting_period_label,
+        sent_at,
+        delivery_status,
+        sending_type,
+        attempt_count,
+        failure_reason,
+        students (register_no, roll_no, full_name)
+      `)
+      .order('sent_at', { ascending: false })
+      .limit(params.limit || 100);
+
+    if (error) {
+      return { success: true, logs: [], migration_required: true };
+    }
+    return { success: true, logs: data || [] };
+  }
+}
+
+export async function getEmailReportPreviewApi(periodMode = 'previous_week') {
+  try {
+    const response = await apiClient.get('/email-reports/preview-summary', {
+      params: { period_mode: periodMode },
+      timeout: 25000
+    });
+    return response.data;
+  } catch (err) {
+    throw new Error(
+      err.response?.data?.message ||
+      'Unable to reach backend email service. Ensure backend server is running and configured.',
+      { cause: err }
+    );
+  }
+}
+
+export async function sendAttendanceReportsNowApi(periodMode = 'previous_week') {
+  try {
+    const response = await apiClient.post(
+      '/email-reports/send-now',
+      { period_mode: periodMode },
+      { timeout: 25000 }
+    );
+    return response.data;
+  } catch (err) {
+    const msg = err.response?.data?.message || err.message;
+    const error = new Error(
+      msg || 'Unable to trigger bulk attendance emails. Ensure backend server is running.',
+      { cause: err }
+    );
+    error.activeBatch = err.response?.data?.active_batch || null;
+    error.statusCode = err.response?.status;
+    throw error;
+  }
+}
+
+export async function getEmailBatchStatusApi(batchId) {
+  const response = await apiClient.get(`/email-reports/batch/${batchId}`, { timeout: 15000 });
+  return response.data;
 }

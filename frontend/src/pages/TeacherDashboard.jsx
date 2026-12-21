@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/useAuth';
 import DownloadAppModal, { isRunningAsApp } from '../components/DownloadAppModal';
 import DepartmentTicker from '../components/DepartmentTicker';
+import SendReportsNowModal from '../components/SendReportsNowModal';
 import {
   getTodayTeacherClasses,
   getMySwapsApi,
@@ -22,6 +23,7 @@ export default function TeacherDashboard() {
   const navigate = useNavigate();
   const { user, profile, logout } = useAuth();
   const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const [showSendReportsModal, setShowSendReportsModal] = useState(false);
   const [isInstalled, setIsInstalled] = useState(false);
 
   const [todayClasses, setTodayClasses] = useState([]);
@@ -181,6 +183,7 @@ export default function TeacherDashboard() {
       </header>
 
       <DownloadAppModal isOpen={showDownloadModal} onClose={() => setShowDownloadModal(false)} />
+      <SendReportsNowModal isOpen={showSendReportsModal} onClose={() => setShowSendReportsModal(false)} />
 
       <main className="dashboard-content">
         {/* ── IT Department Updates Scrolling Ticker (Feature 7) ───────────────── */}
@@ -318,6 +321,21 @@ export default function TeacherDashboard() {
               setShowExtraModal(true);
             }}>
               Schedule Extra Class
+            </button>
+          </div>
+
+          <div className="feature-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+              <h4 style={{ margin: 0 }}>Weekly Email Reports</h4>
+              <span className="badge role-admin" style={{ fontSize: '0.68rem' }}>Manual Test</span>
+            </div>
+            <p>Immediately generate and email individual attendance reports to registered students for testing and verification without altering the Monday schedule.</p>
+            <button
+              type="button"
+              className="primary-action-btn"
+              onClick={() => setShowSendReportsModal(true)}
+            >
+              Send Attendance Reports Now
             </button>
           </div>
         </div>

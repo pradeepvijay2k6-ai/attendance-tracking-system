@@ -12,6 +12,8 @@ const adminRoutes = require("./routes/admin");
 const swapRoutes = require("./routes/swaps");
 const extraClassRoutes = require("./routes/extraClasses");
 const reportRoutes = require("./routes/reports");
+const emailReportRoutes = require("./routes/emailReports");
+const { initWeeklyAttendanceCron } = require("./jobs/weeklyAttendanceCron");
 
 const app = express();
 
@@ -64,6 +66,7 @@ app.use("/api/admin", adminRoutes);
 app.use("/api/swaps", swapRoutes);
 app.use("/api/extra-classes", extraClassRoutes);
 app.use("/api/reports", reportRoutes);
+app.use("/api/email-reports", emailReportRoutes);
 
 // ============================================
 // Start Server
@@ -74,4 +77,5 @@ app.listen(PORT, '0.0.0.0', () => {
     console.log(
         `Attendance Tracking System API running on port ${PORT}`
     );
+    initWeeklyAttendanceCron();
 });

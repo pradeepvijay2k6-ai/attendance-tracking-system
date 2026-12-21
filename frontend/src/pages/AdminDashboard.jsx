@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/useAuth';
 import { useNavigate } from 'react-router-dom';
 import DepartmentTicker from '../components/DepartmentTicker';
+import StudentEmailManagement from '../components/StudentEmailManagement';
 import {
   getAdminStatsApi,
   getAdminStudentsApi,
@@ -698,6 +699,9 @@ export default function AdminDashboard() {
         <button className={`admin-tab-btn ${activeTab === 'students' ? 'active' : ''}`} onClick={() => setActiveTab('students')}>
           Students ({students.length})
         </button>
+        <button className={`admin-tab-btn ${activeTab === 'student-emails' ? 'active' : ''}`} onClick={() => setActiveTab('student-emails')}>
+          Student Email Management
+        </button>
         <button className={`admin-tab-btn ${activeTab === 'teachers' ? 'active' : ''}`} onClick={() => setActiveTab('teachers')}>
           Faculty ({teachers.length})
         </button>
@@ -930,6 +934,15 @@ export default function AdminDashboard() {
               </table>
             </div>
           </div>
+        )}
+
+        {/* TAB 2B: STUDENT EMAIL MANAGEMENT */}
+        {activeTab === 'student-emails' && (
+          <StudentEmailManagement
+            classesList={classesList}
+            sectionsList={sectionsList}
+            onFeedback={setFeedback}
+          />
         )}
 
         {/* TAB 3: FACULTY & USER ROLES */}
