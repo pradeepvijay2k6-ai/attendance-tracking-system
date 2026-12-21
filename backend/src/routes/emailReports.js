@@ -413,6 +413,9 @@ router.post('/send-now', requireAuth(['teacher', 'admin']), async (req, res) => 
   try {
     const periodMode = req.body?.period_mode === 'current_week' ? 'current_week' : 'previous_week';
     const studentId = req.body?.student_id ? String(req.body.student_id).trim() : null;
+    const studentIds = Array.isArray(req.body?.student_ids)
+      ? req.body.student_ids.map((id) => String(id).trim()).filter(Boolean)
+      : null;
     const overrideEmail = req.body?.override_email ? String(req.body.override_email).trim() : null;
 
     const batch = await startWeeklyEmailBatch({
@@ -421,13 +424,15 @@ router.post('/send-now', requireAuth(['teacher', 'admin']), async (req, res) => 
       triggeredBy: req.user?.id || null,
       waitForCompletion: false,
       studentId,
+      studentIds,
       overrideEmail,
     });
 
+    const targetCount = batch?.total || 0;
     res.status(202).json({
       success: true,
-      message: studentId
-        ? 'Single-student test attendance email dispatch started.'
+      message: (studentId || (studentIds && studentIds.length > 0))
+        ? `Targeted test attendance email dispatch started for ${targetCount} student(s).`
         : 'Manual attendance email dispatch started in the background.',
       batch,
     });

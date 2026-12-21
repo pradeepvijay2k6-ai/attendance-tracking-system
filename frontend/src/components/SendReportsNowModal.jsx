@@ -8,8 +8,8 @@ import {
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export default function SendReportsNowModal({ isOpen, onClose }) {
-  const [targetScope, setTargetScope] = useState('single'); // 'single' | 'all'
-  const [selectedStudentId, setSelectedStudentId] = useState('');
+  const [targetScope, setTargetScope] = useState('selected'); // 'selected' | 'all'
+  const [selectedStudentIds, setSelectedStudentIds] = useState([]);
   const [studentSearch, setStudentSearch] = useState('');
   const [overrideEmail, setOverrideEmail] = useState('');
 
@@ -70,9 +70,6 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
         const res = await getEmailReportPreviewApi(periodMode);
         if (!cancelled) {
           setPreview(res);
-          if (!selectedStudentId && res?.students?.length > 0) {
-            setSelectedStudentId(res.students[0].id);
-          }
           if (res.active_batch && res.active_batch.status === 'processing') {
             setIsSending(true);
             startPollingBatch(res.active_batch.batch_id);
@@ -94,7 +91,7 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
     return () => {
       cancelled = true;
     };
-  }, [isOpen, periodMode, batch, selectedStudentId, stopPolling, startPollingBatch]);
+  }, [isOpen, periodMode, batch, stopPolling, startPollingBatch]);
 
   const studentOptions = useMemo(() => preview?.students || [], [preview]);
 
@@ -110,10 +107,23 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
     );
   }, [studentOptions, studentSearch]);
 
-  const selectedStudent = useMemo(
-    () => studentOptions.find((s) => s.id === selectedStudentId) || null,
-    [studentOptions, selectedStudentId]
-  );
+  const selectedSet = useMemo(() => new Set(selectedStudentIds), [selectedStudentIds]);
+
+  const toggleStudentSelection = (id) => {
+    setSelectedStudentIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleSelectFiltered = () => {
+    const ids = new Set(selectedStudentIds);
+    filteredStudents.forEach((s) => ids.add(s.id));
+    setSelectedStudentIds(Array.from(ids));
+  };
+
+  const handleClearSelected = () => {
+    setSelectedStudentIds([]);
+  };
 
   const effectiveCounts = useMemo(() => {
     if (!preview) return { total: 0, willSend: 0, willSkip: 0 };
@@ -124,26 +134,34 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
         willSkip: preview.missing_emails
       };
     }
-    if (!selectedStudent) return { total: 0, willSend: 0, willSkip: 0 };
+
+    const picked = studentOptions.filter((s) => selectedSet.has(s.id));
     const cleanCustom = overrideEmail.trim();
-    const hasDestination = cleanCustom
-      ? EMAIL_PATTERN.test(cleanCustom)
-      : selectedStudent.has_valid_email;
+    if (cleanCustom) {
+      const validCustom = EMAIL_PATTERN.test(cleanCustom);
+      return {
+        total: picked.length,
+        willSend: validCustom ? picked.length : 0,
+        willSkip: validCustom ? 0 : picked.length
+      };
+    }
+
+    const validCount = picked.filter((s) => s.has_valid_email).length;
     return {
-      total: 1,
-      willSend: hasDestination ? 1 : 0,
-      willSkip: hasDestination ? 0 : 1
+      total: picked.length,
+      willSend: validCount,
+      willSkip: picked.length - validCount
     };
-  }, [preview, targetScope, selectedStudent, overrideEmail]);
+  }, [preview, targetScope, studentOptions, selectedSet, overrideEmail]);
 
   const handleConfirmSend = async () => {
     if (isSending) return;
-    if (targetScope === 'single' && !selectedStudentId) {
-      setError('Please select a student for single-student test dispatch.');
+    if (targetScope === 'selected' && selectedStudentIds.length === 0) {
+      setError('Select at least one student from the list to send a test email.');
       return;
     }
     const cleanOverride = overrideEmail.trim();
-    if (targetScope === 'single' && cleanOverride && !EMAIL_PATTERN.test(cleanOverride)) {
+    if (targetScope === 'selected' && cleanOverride && !EMAIL_PATTERN.test(cleanOverride)) {
       setError('Please enter a valid custom test recipient email address.');
       return;
     }
@@ -153,8 +171,8 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
     try {
       const res = await sendAttendanceReportsNowApi({
         periodMode,
-        studentId: targetScope === 'single' ? selectedStudentId : '',
-        overrideEmail: targetScope === 'single' ? cleanOverride : ''
+        studentIds: targetScope === 'selected' ? selectedStudentIds : [],
+        overrideEmail: targetScope === 'selected' ? cleanOverride : ''
       });
       if (res?.batch) {
         setBatch(res.batch);
@@ -192,7 +210,7 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
 
   return (
     <div className="modal-overlay" onClick={!isSending ? handleResetAndClose : undefined}>
-      <div className="modal-content" style={{ maxWidth: '560px' }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-content" style={{ maxWidth: '580px', maxHeight: '90vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '10px' }}>
           <div>
             <span
@@ -224,8 +242,8 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
         </div>
 
         <p style={{ color: '#475569', fontSize: '0.86rem', lineHeight: 1.5, marginBottom: '14px' }}>
-          Generate and immediately send an individual attendance report for testing.
-          This manual run is logged separately and <strong>does not affect or reset</strong> the automated Monday 08:00 AM IST schedule.
+          Select specific students (1 or more) for safe testing, or send to the full roster.
+          This manual run is logged separately and <strong>does not affect or reset</strong> the Monday 08:00 AM IST schedule.
         </p>
 
         {error && (
@@ -247,49 +265,96 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
                   setError('');
                 }}
               >
-                <option value="single">Single Student Only (Safe Test)</option>
+                <option value="selected">Select Particular Students (1 or more · Safe Test)</option>
                 <option value="all">All Registered Students ({preview?.total_students || 0} Students)</option>
               </select>
             </div>
 
-            {targetScope === 'single' && (
+            {targetScope === 'selected' && (
               <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px' }}>
-                <div className="form-group" style={{ marginBottom: '10px' }}>
-                  <label>Search Student</label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px', flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: '0.84rem', color: '#0f172a' }}>
+                    Choose Students ({selectedStudentIds.length} selected)
+                  </strong>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={handleSelectFiltered}
+                      style={{ fontSize: '0.74rem', padding: '4px 8px', borderRadius: '4px', border: '1px solid #cbd5e1', background: '#ffffff', cursor: 'pointer', fontWeight: '600' }}
+                    >
+                      Select Filtered ({filteredStudents.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearSelected}
+                      style={{ fontSize: '0.74rem', padding: '4px 8px', borderRadius: '4px', border: '1px solid #cbd5e1', background: '#ffffff', cursor: 'pointer', fontWeight: '600' }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+
+                <div className="form-group" style={{ marginBottom: '8px' }}>
                   <input
                     type="text"
                     value={studentSearch}
                     onChange={(e) => setStudentSearch(e.target.value)}
-                    placeholder="Filter by name, roll no, or register no..."
+                    placeholder="Search by student name, roll no, register no, or section..."
                   />
                 </div>
-                <div className="form-group" style={{ marginBottom: '10px' }}>
-                  <label>Select Target Student</label>
-                  <select
-                    value={selectedStudentId}
-                    onChange={(e) => setSelectedStudentId(e.target.value)}
-                  >
-                    {filteredStudents.length === 0 ? (
-                      <option value="">No matching students found</option>
-                    ) : (
-                      filteredStudents.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.roll_no} - {s.full_name} ({s.section_name || 'Class'}) · {s.email || 'Missing email'}
-                        </option>
-                      ))
-                    )}
-                  </select>
+
+                <div style={{ maxHeight: '165px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '6px', background: '#ffffff', marginBottom: '10px' }}>
+                  {filteredStudents.length === 0 ? (
+                    <div style={{ padding: '14px', textAlign: 'center', color: '#64748b', fontSize: '0.82rem' }}>
+                      {previewLoading ? 'Loading students...' : 'No matching students found.'}
+                    </div>
+                  ) : (
+                    filteredStudents.map((s) => {
+                      const isChecked = selectedSet.has(s.id);
+                      return (
+                        <label
+                          key={s.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '10px',
+                            padding: '8px 10px',
+                            borderBottom: '1px solid #f1f5f9',
+                            cursor: 'pointer',
+                            background: isChecked ? '#eff6ff' : '#ffffff',
+                            margin: 0
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleStudentSelection(s.id)}
+                            style={{ width: '16px', height: '16px', flexShrink: 0 }}
+                          />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontSize: '0.83rem', fontWeight: '600', color: '#0f172a' }}>
+                              {s.roll_no} · {s.full_name} {s.section_name ? `(${s.section_name})` : ''}
+                            </div>
+                            <div style={{ fontSize: '0.74rem', color: s.has_valid_email ? '#475569' : '#b45309' }}>
+                              {s.register_no} · {s.email || 'Missing email'}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })
+                  )}
                 </div>
+
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label>Custom Test Recipient Email (Optional)</label>
                   <input
                     type="email"
                     value={overrideEmail}
                     onChange={(e) => setOverrideEmail(e.target.value)}
-                    placeholder={selectedStudent?.email ? `Leave empty to send to ${selectedStudent.email}` : 'Enter your email to preview safely'}
+                    placeholder="Leave empty to send to each selected student's registered email"
                   />
                   <small style={{ color: '#64748b', display: 'block', marginTop: '4px', fontSize: '0.75rem' }}>
-                    Enter your own email here if you want to inspect this student&apos;s report in your inbox without emailing the student.
+                    Enter your own email (e.g. pradeepvijay2k6@gmail.com) to send selected students&apos; reports to your inbox for inspection without emailing students.
                   </small>
                 </div>
               </div>
@@ -320,7 +385,7 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
                   <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '10px 6px' }}>
                     <div style={{ fontSize: '1.2rem', fontWeight: '800', color: '#0f172a' }}>{effectiveCounts.total}</div>
                     <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                      {targetScope === 'single' ? 'Selected Student' : 'Total Students'}
+                      {targetScope === 'selected' ? 'Selected Students' : 'Total Students'}
                     </div>
                   </div>
                   <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', padding: '10px 6px' }}>
@@ -335,7 +400,7 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
 
                 {!preview.sender_configured && (
                   <div style={{ marginTop: '10px', fontSize: '0.8rem', color: '#b91c1c', fontWeight: '600' }}>
-                    Warning: Backend SMTP / email sender credentials are not configured yet.
+                    Warning: Backend SMTP credentials are not configured yet on the deployed backend server.
                   </div>
                 )}
               </div>
@@ -353,15 +418,15 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
                   isSending ||
                   !preview ||
                   !preview.sender_configured ||
-                  (targetScope === 'single' && !selectedStudentId)
+                  (targetScope === 'selected' && selectedStudentIds.length === 0)
                 }
                 onClick={handleConfirmSend}
               >
                 {isSending
                   ? 'Starting Dispatch...'
-                  : targetScope === 'single'
-                  ? 'Send Test Email (1 Student)'
-                  : 'Confirm & Send Emails'}
+                  : targetScope === 'selected'
+                  ? `Send to ${selectedStudentIds.length} Selected Student${selectedStudentIds.length === 1 ? '' : 's'}`
+                  : 'Confirm & Send to All'}
               </button>
             </div>
           </>

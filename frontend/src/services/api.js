@@ -1560,6 +1560,9 @@ export async function sendAttendanceReportsNowApi(options = 'previous_week') {
     : {
         period_mode: options?.periodMode || 'previous_week',
         ...(options?.studentId ? { student_id: options.studentId } : {}),
+        ...(Array.isArray(options?.studentIds) && options.studentIds.length > 0
+          ? { student_ids: options.studentIds }
+          : {}),
         ...(options?.overrideEmail ? { override_email: options.overrideEmail } : {})
       };
 

@@ -265,6 +265,7 @@ async function startWeeklyEmailBatch({
   triggeredBy = null,
   waitForCompletion = false,
   studentId = null,
+  studentIds = null,
   overrideEmail = null,
 } = {}) {
   if (activeBatchId) {
@@ -275,10 +276,16 @@ async function startWeeklyEmailBatch({
     throw err;
   }
 
+  const targetStudentIds = Array.isArray(studentIds) && studentIds.length > 0
+    ? studentIds.map((id) => String(id).trim()).filter(Boolean)
+    : studentId
+    ? [String(studentId).trim()]
+    : [];
+
   let cleanOverrideEmail = null;
   if (sendingType === 'manual' && overrideEmail && String(overrideEmail).trim()) {
-    if (!studentId) {
-      const err = new Error('Select a single student before specifying a custom test recipient email.');
+    if (targetStudentIds.length === 0) {
+      const err = new Error('Select at least one specific student before specifying a custom test recipient email.');
       err.statusCode = 400;
       throw err;
     }
@@ -311,10 +318,11 @@ async function startWeeklyEmailBatch({
       endDate: period.endDate,
     });
 
-    if (sendingType === 'manual' && studentId) {
-      reports = reports.filter((r) => r.student.id === studentId);
+    if (sendingType === 'manual' && targetStudentIds.length > 0) {
+      const targetSet = new Set(targetStudentIds);
+      reports = reports.filter((r) => targetSet.has(r.student.id));
       if (reports.length === 0) {
-        const err = new Error('Selected student was not found or is inactive.');
+        const err = new Error('None of the selected students were found or active.');
         err.statusCode = 404;
         throw err;
       }
@@ -334,7 +342,7 @@ async function startWeeklyEmailBatch({
   const initialState = {
     batch_id: batchId,
     sending_type: sendingType,
-    target_mode: sendingType === 'manual' && studentId ? 'single' : 'all',
+    target_mode: sendingType === 'manual' && targetStudentIds.length > 0 ? 'selected' : 'all',
     period,
     status: 'processing',
     total: reports.length,
