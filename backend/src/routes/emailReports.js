@@ -359,24 +359,37 @@ router.get('/logs', requireEmailAdmin, async (req, res) => {
 router.get('/preview-summary', requireAuth(['teacher', 'admin']), async (req, res) => {
   try {
     const periodMode = req.query.period_mode === 'current_week' ? 'current_week' : 'previous_week';
+    const studentId = (req.query.student_id || '').trim();
     const period = getReportingPeriod(periodMode);
     const [reports, emailStatus] = await Promise.all([
       generateWeeklyAttendanceReports({ startDate: period.startDate, endDate: period.endDate }),
       getSafeEmailStatus(),
     ]);
 
-    const configuredCount = reports.filter((r) => isValidEmail(r.student.email)).length;
-    const missingCount = reports.length - configuredCount;
+    const scopedReports = studentId ? reports.filter((r) => r.student.id === studentId) : reports;
+    const configuredCount = scopedReports.filter((r) => isValidEmail(r.student.email)).length;
+    const missingCount = scopedReports.length - configuredCount;
     const activeBatch = getActiveBatchStatus();
+
+    const studentOptions = reports.map((r) => ({
+      id: r.student.id,
+      full_name: r.student.full_name,
+      roll_no: r.student.roll_no,
+      register_no: r.student.register_no,
+      email: r.student.email || '',
+      section_name: r.student.section_name || '',
+      has_valid_email: isValidEmail(r.student.email),
+    }));
 
     res.json({
       success: true,
       period,
-      total_students: reports.length,
+      total_students: scopedReports.length,
       configured_emails: configuredCount,
       missing_emails: missingCount,
       sender_configured: emailStatus.is_configured,
       sender_name: emailStatus.sender_name,
+      students: studentOptions,
       active_batch: activeBatch
         ? {
             batch_id: activeBatch.batch_id,
@@ -393,22 +406,29 @@ router.get('/preview-summary', requireAuth(['teacher', 'admin']), async (req, re
 
 /**
  * POST /api/email-reports/send-now
- * Triggers an immediate manual bulk attendance email dispatch (for testing/verification).
+ * Triggers an immediate manual attendance email dispatch (all students or single student for testing).
  * Completely independent of the Monday automated schedule.
  */
 router.post('/send-now', requireAuth(['teacher', 'admin']), async (req, res) => {
   try {
     const periodMode = req.body?.period_mode === 'current_week' ? 'current_week' : 'previous_week';
+    const studentId = req.body?.student_id ? String(req.body.student_id).trim() : null;
+    const overrideEmail = req.body?.override_email ? String(req.body.override_email).trim() : null;
+
     const batch = await startWeeklyEmailBatch({
       sendingType: 'manual',
       periodMode,
       triggeredBy: req.user?.id || null,
       waitForCompletion: false,
+      studentId,
+      overrideEmail,
     });
 
     res.status(202).json({
       success: true,
-      message: 'Manual attendance email dispatch started in the background.',
+      message: studentId
+        ? 'Single-student test attendance email dispatch started.'
+        : 'Manual attendance email dispatch started in the background.',
       batch,
     });
   } catch (err) {

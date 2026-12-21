@@ -113,6 +113,7 @@ async function processBatchJob({
   dispatcher,
   reports,
   alreadySentIds,
+  overrideEmail = null,
 }) {
   const state = batchStates.get(batchId);
   const { cfg } = dispatcher;
@@ -121,7 +122,7 @@ async function processBatchJob({
     for (let i = 0; i < reports.length; i += 1) {
       const report = reports[i];
       const { student } = report;
-      const rawEmail = student.email || '';
+      const rawEmail = overrideEmail || student.email || '';
       const cleanEmail = normalizeEmail(rawEmail);
 
       // 1. Skip students already sent in automatic mode for this exact week
@@ -263,6 +264,8 @@ async function startWeeklyEmailBatch({
   periodMode = 'previous_week',
   triggeredBy = null,
   waitForCompletion = false,
+  studentId = null,
+  overrideEmail = null,
 } = {}) {
   if (activeBatchId) {
     const active = batchStates.get(activeBatchId);
@@ -270,6 +273,21 @@ async function startWeeklyEmailBatch({
     err.statusCode = 409;
     err.activeBatch = active;
     throw err;
+  }
+
+  let cleanOverrideEmail = null;
+  if (sendingType === 'manual' && overrideEmail && String(overrideEmail).trim()) {
+    if (!studentId) {
+      const err = new Error('Select a single student before specifying a custom test recipient email.');
+      err.statusCode = 400;
+      throw err;
+    }
+    cleanOverrideEmail = normalizeEmail(String(overrideEmail));
+    if (!isValidEmail(cleanOverrideEmail)) {
+      const err = new Error('Custom test recipient email address format is invalid.');
+      err.statusCode = 400;
+      throw err;
+    }
   }
 
   if (sendingType === 'automatic') {
@@ -293,6 +311,15 @@ async function startWeeklyEmailBatch({
       endDate: period.endDate,
     });
 
+    if (sendingType === 'manual' && studentId) {
+      reports = reports.filter((r) => r.student.id === studentId);
+      if (reports.length === 0) {
+        const err = new Error('Selected student was not found or is inactive.');
+        err.statusCode = 404;
+        throw err;
+      }
+    }
+
     if (sendingType === 'automatic') {
       alreadySentIds = await getAlreadySentAutomaticStudentIds(period.startDate, period.endDate);
     }
@@ -307,6 +334,7 @@ async function startWeeklyEmailBatch({
   const initialState = {
     batch_id: batchId,
     sending_type: sendingType,
+    target_mode: sendingType === 'manual' && studentId ? 'single' : 'all',
     period,
     status: 'processing',
     total: reports.length,
@@ -331,6 +359,7 @@ async function startWeeklyEmailBatch({
     dispatcher,
     reports,
     alreadySentIds,
+    overrideEmail: cleanOverrideEmail,
   });
 
   if (waitForCompletion) {

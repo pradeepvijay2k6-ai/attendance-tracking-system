@@ -1536,10 +1536,12 @@ export async function getEmailDeliveryLogsApi(params = {}) {
   }
 }
 
-export async function getEmailReportPreviewApi(periodMode = 'previous_week') {
+export async function getEmailReportPreviewApi(periodMode = 'previous_week', studentId = '') {
   try {
+    const params = { period_mode: periodMode };
+    if (studentId) params.student_id = studentId;
     const response = await apiClient.get('/email-reports/preview-summary', {
-      params: { period_mode: periodMode },
+      params,
       timeout: 25000
     });
     return response.data;
@@ -1552,11 +1554,19 @@ export async function getEmailReportPreviewApi(periodMode = 'previous_week') {
   }
 }
 
-export async function sendAttendanceReportsNowApi(periodMode = 'previous_week') {
+export async function sendAttendanceReportsNowApi(options = 'previous_week') {
+  const payload = typeof options === 'string'
+    ? { period_mode: options }
+    : {
+        period_mode: options?.periodMode || 'previous_week',
+        ...(options?.studentId ? { student_id: options.studentId } : {}),
+        ...(options?.overrideEmail ? { override_email: options.overrideEmail } : {})
+      };
+
   try {
     const response = await apiClient.post(
       '/email-reports/send-now',
-      { period_mode: periodMode },
+      payload,
       { timeout: 25000 }
     );
     return response.data;

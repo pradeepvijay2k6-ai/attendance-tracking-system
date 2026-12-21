@@ -1,11 +1,18 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   getEmailReportPreviewApi,
   sendAttendanceReportsNowApi,
   getEmailBatchStatusApi
 } from '../services/api';
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
 export default function SendReportsNowModal({ isOpen, onClose }) {
+  const [targetScope, setTargetScope] = useState('single'); // 'single' | 'all'
+  const [selectedStudentId, setSelectedStudentId] = useState('');
+  const [studentSearch, setStudentSearch] = useState('');
+  const [overrideEmail, setOverrideEmail] = useState('');
+
   const [periodMode, setPeriodMode] = useState('previous_week');
   const [previewLoading, setPreviewLoading] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -63,6 +70,9 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
         const res = await getEmailReportPreviewApi(periodMode);
         if (!cancelled) {
           setPreview(res);
+          if (!selectedStudentId && res?.students?.length > 0) {
+            setSelectedStudentId(res.students[0].id);
+          }
           if (res.active_batch && res.active_batch.status === 'processing') {
             setIsSending(true);
             startPollingBatch(res.active_batch.batch_id);
@@ -84,14 +94,68 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
     return () => {
       cancelled = true;
     };
-  }, [isOpen, periodMode, batch, stopPolling, startPollingBatch]);
+  }, [isOpen, periodMode, batch, selectedStudentId, stopPolling, startPollingBatch]);
+
+  const studentOptions = useMemo(() => preview?.students || [], [preview]);
+
+  const filteredStudents = useMemo(() => {
+    const q = studentSearch.trim().toLowerCase();
+    if (!q) return studentOptions;
+    return studentOptions.filter((s) =>
+      [s.full_name, s.roll_no, s.register_no, s.email, s.section_name]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [studentOptions, studentSearch]);
+
+  const selectedStudent = useMemo(
+    () => studentOptions.find((s) => s.id === selectedStudentId) || null,
+    [studentOptions, selectedStudentId]
+  );
+
+  const effectiveCounts = useMemo(() => {
+    if (!preview) return { total: 0, willSend: 0, willSkip: 0 };
+    if (targetScope === 'all') {
+      return {
+        total: preview.total_students,
+        willSend: preview.configured_emails,
+        willSkip: preview.missing_emails
+      };
+    }
+    if (!selectedStudent) return { total: 0, willSend: 0, willSkip: 0 };
+    const cleanCustom = overrideEmail.trim();
+    const hasDestination = cleanCustom
+      ? EMAIL_PATTERN.test(cleanCustom)
+      : selectedStudent.has_valid_email;
+    return {
+      total: 1,
+      willSend: hasDestination ? 1 : 0,
+      willSkip: hasDestination ? 0 : 1
+    };
+  }, [preview, targetScope, selectedStudent, overrideEmail]);
 
   const handleConfirmSend = async () => {
     if (isSending) return;
+    if (targetScope === 'single' && !selectedStudentId) {
+      setError('Please select a student for single-student test dispatch.');
+      return;
+    }
+    const cleanOverride = overrideEmail.trim();
+    if (targetScope === 'single' && cleanOverride && !EMAIL_PATTERN.test(cleanOverride)) {
+      setError('Please enter a valid custom test recipient email address.');
+      return;
+    }
+
     setError('');
     setIsSending(true);
     try {
-      const res = await sendAttendanceReportsNowApi(periodMode);
+      const res = await sendAttendanceReportsNowApi({
+        periodMode,
+        studentId: targetScope === 'single' ? selectedStudentId : '',
+        overrideEmail: targetScope === 'single' ? cleanOverride : ''
+      });
       if (res?.batch) {
         setBatch(res.batch);
         if (res.batch.status === 'processing') {
@@ -128,7 +192,7 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
 
   return (
     <div className="modal-overlay" onClick={!isSending ? handleResetAndClose : undefined}>
-      <div className="modal-content" style={{ maxWidth: '540px' }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-content" style={{ maxWidth: '560px' }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '10px' }}>
           <div>
             <span
@@ -160,7 +224,7 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
         </div>
 
         <p style={{ color: '#475569', fontSize: '0.86rem', lineHeight: 1.5, marginBottom: '14px' }}>
-          Generates individual weekly attendance emails for every registered student and sends them immediately.
+          Generate and immediately send an individual attendance report for testing.
           This manual run is logged separately and <strong>does not affect or reset</strong> the automated Monday 08:00 AM IST schedule.
         </p>
 
@@ -173,6 +237,64 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
         {/* STEP 1: CONFIRMATION PREVIEW */}
         {!batch && (
           <>
+            <div className="form-group">
+              <label>Recipient Scope</label>
+              <select
+                value={targetScope}
+                disabled={previewLoading || isSending}
+                onChange={(e) => {
+                  setTargetScope(e.target.value);
+                  setError('');
+                }}
+              >
+                <option value="single">Single Student Only (Safe Test)</option>
+                <option value="all">All Registered Students ({preview?.total_students || 0} Students)</option>
+              </select>
+            </div>
+
+            {targetScope === 'single' && (
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px' }}>
+                <div className="form-group" style={{ marginBottom: '10px' }}>
+                  <label>Search Student</label>
+                  <input
+                    type="text"
+                    value={studentSearch}
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                    placeholder="Filter by name, roll no, or register no..."
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: '10px' }}>
+                  <label>Select Target Student</label>
+                  <select
+                    value={selectedStudentId}
+                    onChange={(e) => setSelectedStudentId(e.target.value)}
+                  >
+                    {filteredStudents.length === 0 ? (
+                      <option value="">No matching students found</option>
+                    ) : (
+                      filteredStudents.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.roll_no} - {s.full_name} ({s.section_name || 'Class'}) · {s.email || 'Missing email'}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label>Custom Test Recipient Email (Optional)</label>
+                  <input
+                    type="email"
+                    value={overrideEmail}
+                    onChange={(e) => setOverrideEmail(e.target.value)}
+                    placeholder={selectedStudent?.email ? `Leave empty to send to ${selectedStudent.email}` : 'Enter your email to preview safely'}
+                  />
+                  <small style={{ color: '#64748b', display: 'block', marginTop: '4px', fontSize: '0.75rem' }}>
+                    Enter your own email here if you want to inspect this student&apos;s report in your inbox without emailing the student.
+                  </small>
+                </div>
+              </div>
+            )}
+
             <div className="form-group">
               <label>Reporting Period</label>
               <select
@@ -196,15 +318,17 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', textAlign: 'center' }}>
                   <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '10px 6px' }}>
-                    <div style={{ fontSize: '1.2rem', fontWeight: '800', color: '#0f172a' }}>{preview.total_students}</div>
-                    <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Total Students</div>
+                    <div style={{ fontSize: '1.2rem', fontWeight: '800', color: '#0f172a' }}>{effectiveCounts.total}</div>
+                    <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                      {targetScope === 'single' ? 'Selected Student' : 'Total Students'}
+                    </div>
                   </div>
                   <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', padding: '10px 6px' }}>
-                    <div style={{ fontSize: '1.2rem', fontWeight: '800', color: '#15803d' }}>{preview.configured_emails}</div>
+                    <div style={{ fontSize: '1.2rem', fontWeight: '800', color: '#15803d' }}>{effectiveCounts.willSend}</div>
                     <div style={{ fontSize: '0.72rem', color: '#166534' }}>Will Be Sent</div>
                   </div>
                   <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '6px', padding: '10px 6px' }}>
-                    <div style={{ fontSize: '1.2rem', fontWeight: '800', color: '#b45309' }}>{preview.missing_emails}</div>
+                    <div style={{ fontSize: '1.2rem', fontWeight: '800', color: '#b45309' }}>{effectiveCounts.willSkip}</div>
                     <div style={{ fontSize: '0.72rem', color: '#92400e' }}>Will Be Skipped</div>
                   </div>
                 </div>
@@ -224,10 +348,20 @@ export default function SendReportsNowModal({ isOpen, onClose }) {
               <button
                 type="button"
                 className="btn-confirm"
-                disabled={previewLoading || isSending || !preview || !preview.sender_configured}
+                disabled={
+                  previewLoading ||
+                  isSending ||
+                  !preview ||
+                  !preview.sender_configured ||
+                  (targetScope === 'single' && !selectedStudentId)
+                }
                 onClick={handleConfirmSend}
               >
-                {isSending ? 'Starting Dispatch...' : 'Confirm & Send Emails'}
+                {isSending
+                  ? 'Starting Dispatch...'
+                  : targetScope === 'single'
+                  ? 'Send Test Email (1 Student)'
+                  : 'Confirm & Send Emails'}
               </button>
             </div>
           </>
