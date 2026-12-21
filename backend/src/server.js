@@ -30,6 +30,13 @@ app.get("/", (req, res) => {
 });
 
 app.get("/api/test-db", async (req, res) => {
+    let supabaseHost = null;
+    try {
+        supabaseHost = new URL((process.env.SUPABASE_URL || "https://lbafexslnhilrrfbgbfi.supabase.co").trim()).host;
+    } catch {
+        supabaseHost = "INVALID_URL";
+    }
+
     try {
         const { data, error } = await supabase
             .from("profiles")
@@ -39,19 +46,25 @@ app.get("/api/test-db", async (req, res) => {
         if (error) {
             return res.status(500).json({
                 success: false,
-                message: error.message
+                message: error.message,
+                supabase_host: supabaseHost,
+                hint: error.details || error.hint || null
             });
         }
 
         res.json({
             success: true,
             message: "Supabase connection successful",
+            supabase_host: supabaseHost,
+            smtp_configured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS),
             data
         });
     } catch (error) {
         res.status(500).json({
             success: false,
-            message: error.message
+            message: error.message,
+            cause: error?.cause?.code || error?.cause?.message || null,
+            supabase_host: supabaseHost
         });
     }
 });
